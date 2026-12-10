@@ -5,6 +5,7 @@ import com.arcadis.otpsmoketests.configuration.Configuration;
 import com.arcadis.otpsmoketests.configuration.ConfigurationLoader;
 import com.arcadis.otpsmoketests.results.ResultJson;
 import com.arcadis.otpsmoketests.results.ResultsApi;
+import com.arcadis.otpsmoketests.runner.SuiteFactory;
 import io.javalin.Javalin;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.json.JavalinJackson;
@@ -52,7 +53,8 @@ public class OtpMonitoringApplication {
 
       TestRunner testRunner = new TestRunner(
         meterRegistry,
-        config,
+        SuiteFactory.create(config),
+        config.results(),
         Path.of("results"),
         Clock.systemUTC()
       );

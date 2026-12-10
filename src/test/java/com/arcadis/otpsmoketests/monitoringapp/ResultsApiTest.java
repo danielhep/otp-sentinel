@@ -8,8 +8,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.arcadis.otpsmoketests.BaseTestSuite;
 import com.arcadis.otpsmoketests.ExecutableTestCase;
-import com.arcadis.otpsmoketests.configuration.ConfigurationLoader;
 import com.arcadis.otpsmoketests.results.*;
+import com.arcadis.otpsmoketests.runner.ConfiguredSuite;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
 import io.javalin.Javalin;
@@ -117,7 +117,8 @@ class ResultsApiTest {
   @Test
   void scheduledFailureManualRecoveryAndRestartKeepConsistentHistoricalReports()
     throws Exception {
-    var runner = runner(JourneySuite.class, registry);
+    var suite = journeySuite();
+    var runner = runner(suite, registry);
     serve(runner);
     assertEquals("never_run", get("/suites").get(0).path("status").asText());
     assertTrue(
@@ -205,7 +206,7 @@ class ResultsApiTest {
         PrometheusConfig.DEFAULT
       );
       try {
-        var restored = runner(JourneySuite.class, restoredMetrics);
+        var restored = runner(journeySuite(), restoredMetrics);
         serve(restored);
         assertEquals(recovered, get("/suites/hopelink-prod.basic/latest"));
         assertEquals(historical, get("/runs/" + run.runId()));
@@ -220,6 +221,7 @@ class ResultsApiTest {
         restoredMetrics.close();
       }
     }
+    assertEquals(2, suite.executions);
     assertEquals(404, request("/suites/unknown/latest").statusCode());
     assertEquals(404, request("/runs/unknown").statusCode());
   }
@@ -227,7 +229,7 @@ class ResultsApiTest {
   @Test
   void publishingFailureStillUpdatesExecutionMetricsAndLogsReport()
     throws Exception {
-    var runner = runner(JourneySuite.class, registry);
+    var runner = runner(journeySuite(), registry);
     Files.delete(directory);
     Files.createFile(directory);
     var logger = (Logger) LoggerFactory.getLogger(TestRunner.class);
@@ -242,36 +244,39 @@ class ResultsApiTest {
       );
       String prefix = "otp.tests.Hope Link Prod.Hope Link Basic.";
       assertAll(
-        () -> assertEquals(
-          2,
-          registry.get(prefix + "tests_run").gauge().value()
-        ),
-        () -> assertEquals(
-          1,
-          registry.get(prefix + "tests_failed").gauge().value()
-        ),
-        () -> assertTrue(
-          registry
-            .get(prefix + "last_completed_timestamp_seconds")
-            .gauge()
-            .value() >= startedAt
-        ),
-        () -> assertTrue(
-          logs.list
-            .stream()
-            .anyMatch(event ->
-              event.getFormattedMessage().startsWith("Sentinel check failed:")
-            )
-        ),
-        () -> assertTrue(
-          logs.list
-            .stream()
-            .anyMatch(event ->
-              event
-                .getFormattedMessage()
-                .startsWith("Sentinel suite completed:")
-            )
-        )
+        () ->
+          assertEquals(2, registry.get(prefix + "tests_run").gauge().value()),
+        () ->
+          assertEquals(
+            1,
+            registry.get(prefix + "tests_failed").gauge().value()
+          ),
+        () ->
+          assertTrue(
+            registry
+              .get(prefix + "last_completed_timestamp_seconds")
+              .gauge()
+              .value() >=
+            startedAt
+          ),
+        () ->
+          assertTrue(
+            logs.list
+              .stream()
+              .anyMatch(event ->
+                event.getFormattedMessage().startsWith("Sentinel check failed:")
+              )
+          ),
+        () ->
+          assertTrue(
+            logs.list
+              .stream()
+              .anyMatch(event ->
+                event
+                  .getFormattedMessage()
+                  .startsWith("Sentinel suite completed:")
+              )
+          )
       );
     } finally {
       logger.detachAppender(logs);
@@ -283,7 +288,7 @@ class ResultsApiTest {
   void requestFailureRetainsRequestWithoutInventingAssertionDiagnostics()
     throws Exception {
     responseStatus = 503;
-    var runner = runner(JourneySuite.class, registry);
+    var runner = runner(journeySuite(), registry);
     serve(runner);
     var run = runner.runSuite("hopelink-prod.basic", "scheduled");
     var journey = get("/runs/" + run.runId()).at("/tests/1");
@@ -330,10 +335,7 @@ class ResultsApiTest {
     var request = captured.getFirst();
     assertEquals(otpUrl, request.endpoint());
     assertEquals("America/Chicago", request.timeZone());
-    assertEquals(
-      "44.9,-93.2::44.9,-93.2",
-      request.parameters().fromPlace()
-    );
+    assertEquals("44.9,-93.2::44.9,-93.2", request.parameters().fromPlace());
     assertNull(request.response());
   }
 
@@ -342,7 +344,7 @@ class ResultsApiTest {
     throws Exception {
     route = "560";
     omitEndTime = true;
-    var runner = runner(JourneySuite.class, registry);
+    var runner = runner(journeySuite(), registry);
     var run = runner.runSuite("hopelink-prod.basic", "scheduled");
     assertEquals("passed", run.status());
     assertNull(
@@ -363,10 +365,13 @@ class ResultsApiTest {
   @ParameterizedTest
   @MethodSource("setupFailures")
   void suiteSetupFailureIsVisibleWithoutAnyJourneyRequests(
-    Class<? extends BaseTestSuite> type,
+    boolean brokenDiscovery,
     String message
   ) throws Exception {
-    var runner = runner(type, registry);
+    BaseTestSuite suite = brokenDiscovery
+      ? new BrokenDiscoverySuite(otpUrl, "Hope Link Prod")
+      : new EmptySuite(otpUrl, "Hope Link Prod");
+    var runner = runner(suite, registry);
     serve(runner);
     runner.runSuite("hopelink-prod.basic", "scheduled");
     var latest = get("/suites/hopelink-prod.basic/latest");
@@ -378,30 +383,36 @@ class ResultsApiTest {
 
   static java.util.stream.Stream<Arguments> setupFailures() {
     return java.util.stream.Stream.of(
-      Arguments.of(BrokenSuite.class, "Missing fixture configuration"),
+      Arguments.of(true, "Missing fixture configuration"),
       Arguments.of(
-        EmptySuite.class,
+        false,
         "Suite contained no checks. Check its test configuration."
       )
     );
   }
 
   private TestRunner runner(
-    Class<? extends BaseTestSuite> type,
+    BaseTestSuite instance,
     PrometheusMeterRegistry metrics
   ) throws Exception {
-    var config = ConfigurationLoader.loadFromString(
-      """
-      results retention-days=7 max-runs=100
-      deployment name="Hope Link Prod" url="%s" {
-        test-suite id="hopelink-prod.basic" name="Hope Link Basic" class="%s" interval="*/10 * * * *"
-      }
-      """.formatted(
-          otpUrl,
-          type.getName()
-        )
+    var metadata = new Results.Suite(
+      "hopelink-prod.basic",
+      "Hope Link Prod",
+      "Hope Link Basic",
+      "Hope_Link_Prod_Hope_Link_Basic",
+      "*/10 * * * *"
     );
-    return new TestRunner(metrics, config, directory, Clock.systemUTC());
+    return new TestRunner(
+      metrics,
+      List.of(new ConfiguredSuite(metadata, instance)),
+      new ResultSettings(Duration.ofDays(7), 100),
+      directory,
+      Clock.systemUTC()
+    );
+  }
+
+  private JourneySuite journeySuite() {
+    return new JourneySuite(otpUrl, "Hope Link Prod");
   }
 
   private void serve(TestRunner runner) {
@@ -437,19 +448,11 @@ class ResultsApiTest {
 
   public static class JourneySuite extends BaseTestSuite {
 
-    public JourneySuite(String url, String deployment) {
-      super(
-        deployment,
-        url,
-        "http://127.0.0.1",
-        44.9,
-        -93.2,
-        ZoneId.of("America/Chicago")
-      );
-    }
+    private int executions;
 
-    @Override
-    protected void initializeCoordinates() {}
+    public JourneySuite(String url, String deployment) {
+      super(deployment, url, ZoneId.of("America/Chicago"));
+    }
 
     @Override
     public Collection<ExecutableTestCase> testCases() {
@@ -457,7 +460,9 @@ class ResultsApiTest {
         new ExecutableTestCase(
           "healthy",
           "Independent healthy check",
-          () -> {}
+          () -> {
+            executions++;
+          }
         ),
         new ExecutableTestCase(
           "airport",
@@ -486,10 +491,14 @@ class ResultsApiTest {
     }
   }
 
-  public static final class BrokenSuite extends JourneySuite {
+  public static final class BrokenDiscoverySuite extends JourneySuite {
 
-    public BrokenSuite(String url, String deployment) {
+    public BrokenDiscoverySuite(String url, String deployment) {
       super(url, deployment);
+    }
+
+    @Override
+    public Collection<ExecutableTestCase> testCases() {
       throw new IllegalArgumentException("Missing fixture configuration");
     }
   }

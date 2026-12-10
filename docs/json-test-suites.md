@@ -5,6 +5,60 @@ Suites use schema version 2, validated by
 The loader rejects unknown fields and expectation operators. Minneapolis is a
 complete example.
 
+## Loading and executing suites
+
+JSON documents are configured directly; adding a document does not require a
+Java subclass or a factory registration:
+
+```kdl
+deployment name="Minneapolis" url="https://otp.example.com" timezone="America/Chicago" {
+  test-suite id="minneapolis.journeys" name="Journeys" json="suites/minneapolis.json" interval="*/10 * * * *"
+}
+```
+
+`json` paths are resolved relative to the configuration file's directory, not
+the process working directory. For documents bundled in the application, use
+`json-resource="test-suites/metro-transit-minneapolis.json"` instead. A suite must
+specify exactly one of `class`, `json`, or `json-resource`. `loadFromString`
+resolves file paths relative to the current working directory.
+
+The configuration loader produces source descriptions. `SuiteFactory` constructs
+the selected built-in Java suite or a generic `JsonTestSuite` before execution.
+The runner retains one instance per configured suite and deployment. JSON
+validation and expectation compilation happen once at construction; request
+parameters and relative service dates are resolved on every execution. The OTP
+endpoint and timezone come from deployment configuration. JSON suites do not
+require geocoding configuration.
+
+Changing a configured file requires an application restart. Missing files,
+invalid documents, missing JSON deployment timezones, and unknown Java suite
+names fail startup. The `class` property accepts only the short names of
+built-in Java suites, such as `PugetSoundRail`. Minneapolis and other JSON
+suites must specify a JSON source explicitly.
+
+The same suite can be constructed from an in-memory document at runtime:
+
+```java
+var context = new SuiteContext(
+    "Minneapolis.Journeys", baseUrl, ZoneId.of("America/Chicago"));
+var suite = new JsonTestSuite(jsonDocument, context);
+var result = CustomTestRunner.runTestSuite(suite, "Journeys");
+```
+
+The constructor performs the same validation as file and resource loading. The
+instance can be reused, with serial execution and request diagnostics drained
+after each test. `JsonTestSuite.fromFile` and `fromResource` are also available
+for callers outside configuration loading. This supplies runtime construction
+and execution; HTTP upload, live schedule registration, and document replacement
+are separate integrations.
+
+Java suites keep their `@Test` methods and reflective discovery, including
+inherited public methods and `@DisplayName`. JSON definitions produce the same
+individually named `ExecutableTestCase` objects, so timing, failure handling,
+request diagnostics, reports, and scheduling have the same behavior for both.
+
+## Document format
+
 ```json
 {
   "schemaVersion": 2,
@@ -127,8 +181,8 @@ Every trip request requires `from`, `to`, `time`, and exactly one of:
   today is always excluded, even if the requested time is still in the future.
 - `date`: explicit ISO local date, useful for a specific service calendar.
 
-The Java suite supplies the deployment timezone and endpoint. These settings can
-be set on each request or in `defaults.request`:
+Deployment configuration supplies the timezone and endpoint. The following
+request options can be set on each request or in `defaults.request`:
 
 | Fields | Representation |
 | --- | --- |

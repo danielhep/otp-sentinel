@@ -8,7 +8,6 @@ import static org.opentripplanner.client.model.RequestMode.FLEX_EGRESS;
 import static org.opentripplanner.client.model.RequestMode.TRANSIT;
 import static org.opentripplanner.client.model.RequestMode.WALK;
 
-import com.arcadis.otpsmoketests.BaseTestSuite;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -26,7 +25,7 @@ import org.opentripplanner.client.model.TripPlan;
 @Tag("puget-sound")
 @ExtendWith(TestParameterResolver.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-public abstract class PugetSoundTestSuite extends BaseTestSuite {
+public abstract class PugetSoundTestSuite extends GeocodingTestSuite {
 
   private record GeocodedLocation(String query, String source) {}
 

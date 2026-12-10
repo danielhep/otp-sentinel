@@ -23,6 +23,16 @@ application is available on port 8080, with `/health`, `/metrics`, and `/run-tes
 for manually running all suites.
 
 JSON suites and extension rules are documented in [JSON test suites](docs/json-test-suites.md).
+Configure JSON suites directly with `json="suites/journeys.json"` for a file
+relative to `config.kdl`, or `json-resource="test-suites/metro-transit-minneapolis.json"`
+for a packaged resource. JSON deployments require an explicit `timezone`, such
+as `timezone="America/Chicago"`. Each suite uses exactly one of `class`, `json`,
+or `json-resource`; Java suites use the built-in names shown in the example
+configuration rather than dynamically loaded classes.
+
+Suites are constructed and validated at startup, then reused for scheduled and
+manual runs. JSON changes take effect after restarting the application. When
+using Docker, mount external JSON files as well as the configuration file.
 
 ## Results API
 

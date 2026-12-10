@@ -2,6 +2,7 @@ package com.arcadis.otpsmoketests.tests;
 
 import com.arcadis.otpsmoketests.BaseTestSuite;
 import com.arcadis.otpsmoketests.ExecutableTestCase;
+import com.arcadis.otpsmoketests.SuiteContext;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -14,12 +15,13 @@ import com.networknt.schema.SpecificationVersion;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -44,11 +46,11 @@ import org.opentripplanner.client.parameters.TripPlanParameters;
 import org.opentripplanner.client.parameters.TripPlanParametersBuilder;
 
 /**
- * Base class for suites whose independently reported test cases are declared in a JSON resource.
+ * A reusable suite compiled from a JSON document, file, or packaged resource.
  *
  * <p>Test types define workflows; typed assertions delegate matching to the client library.
  */
-public abstract class JsonTestSuite extends BaseTestSuite {
+public final class JsonTestSuite extends BaseTestSuite {
 
   private static final String SCHEMA_RESOURCE_PATH =
     "test-suites/schema/test-suite-v2.schema.json";
@@ -64,77 +66,92 @@ public abstract class JsonTestSuite extends BaseTestSuite {
   private static final Schema SCHEMA = loadSchema();
 
   private final Clock clock;
-  private final String resourcePath;
+  private final String sourceName;
   private final JsonSuiteDefinition definition;
   private final List<ExecutableTestCase> testCases;
 
-  protected JsonTestSuite(
-    String suiteName,
-    String otpWebUrl,
-    String peliasBaseUrl,
-    double focusLat,
-    double focusLon,
-    ZoneId timeZone,
-    String resourcePath
-  ) {
-    this(
-      suiteName,
-      otpWebUrl,
-      peliasBaseUrl,
-      focusLat,
-      focusLon,
-      timeZone,
-      resourcePath,
-      Clock.system(timeZone)
-    );
+  /** Compiles an in-memory document, including documents supplied after application startup. */
+  public JsonTestSuite(String document, SuiteContext context) {
+    this(document, context, Clock.system(context.timeZone()));
   }
 
-  protected JsonTestSuite(
-    String suiteName,
-    String otpWebUrl,
-    String peliasBaseUrl,
-    double focusLat,
-    double focusLon,
-    ZoneId timeZone,
-    String resourcePath,
-    Clock clock
+  public JsonTestSuite(String document, SuiteContext context, Clock clock) {
+    this(document, context, clock, "inline document");
+  }
+
+  private JsonTestSuite(
+    String document,
+    SuiteContext context,
+    Clock clock,
+    String sourceName
   ) {
-    super(suiteName, otpWebUrl, peliasBaseUrl, focusLat, focusLon, timeZone);
-    this.clock = Objects.requireNonNull(clock, "clock must not be null");
-    this.resourcePath = normalizeResourcePath(resourcePath);
-    this.definition = loadDefinition(this.resourcePath);
+    super(context.suiteName(), context.baseUrl(), context.timeZone());
+    this.clock =
+      Objects
+        .requireNonNull(clock, "clock must not be null")
+        .withZone(context.timeZone());
+    this.sourceName = sourceName;
+    this.definition = loadDefinition(document, sourceName);
     validateSemantics();
     this.testCases = definition.tests().stream().map(this::compile).toList();
   }
 
-  /** JSON suites use coordinates declared in their resource rather than runtime geocoding. */
-  @Override
-  protected final void initializeCoordinates() {}
+  public static JsonTestSuite fromFile(Path path, SuiteContext context)
+    throws IOException {
+    return new JsonTestSuite(
+      Files.readString(path),
+      context,
+      Clock.system(context.timeZone()),
+      path.toString()
+    );
+  }
+
+  public static JsonTestSuite fromResource(
+    String resourcePath,
+    SuiteContext context
+  ) {
+    String path = normalizeResourcePath(resourcePath);
+    return new JsonTestSuite(
+      readResource(path, "JSON test suite"),
+      context,
+      Clock.system(context.timeZone()),
+      path
+    );
+  }
 
   @Override
-  public final Collection<ExecutableTestCase> testCases() {
+  public Collection<ExecutableTestCase> testCases() {
     return testCases;
   }
 
+  /**
+   * Converts a JSON test definition into a real executable instance of a Java test case
+   * @param test JSON test definition
+   * @return Executable test case
+   */
   private ExecutableTestCase compile(JsonTestDefinition test) {
     return switch (test) {
       case JsonTripPlanTest trip -> compileTrip(trip);
-      case JsonAgencyListTest agencies -> new ExecutableTestCase(
-        test.id(),
-        test.name(),
-        () -> {
-          var actual = apiClient
-            .routes()
-            .stream()
-            .map(route -> route.getAgency().getName())
-            .collect(Collectors.toSet());
-          var expected = Set.copyOf(agencies.agencies());
-          if (!actual.equals(expected)) throw new AssertionError(
-            "Expected agencies " + expected + "; actual " + actual
-          );
-        }
-      );
+      case JsonAgencyListTest agencies -> compileAgencyList(agencies);
     };
+  }
+
+  private ExecutableTestCase compileAgencyList(JsonAgencyListTest test) {
+      new ExecutableTestCase(
+              test.id(),
+              test.name(),
+              () -> {
+                var actual = apiClient
+                        .routes()
+                        .stream()
+                        .map(route -> route.getAgency().getName())
+                        .collect(Collectors.toSet());
+                var expected = Set.copyOf(test.agencies());
+                if (!actual.equals(expected)) throw new AssertionError(
+                        "Expected agencies " + expected + "; actual " + actual
+                );
+              }
+      );
   }
 
   private ExecutableTestCase compileTrip(JsonTripPlanTest test) {
@@ -144,7 +161,7 @@ public abstract class JsonTestSuite extends BaseTestSuite {
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(
         "Invalid JSON test suite '" +
-        resourcePath +
+        sourceName +
         "', test '" +
         test.id() +
         "': " +
@@ -224,12 +241,14 @@ public abstract class JsonTestSuite extends BaseTestSuite {
 
   private void require(boolean condition, String message) {
     if (!condition) throw new IllegalArgumentException(
-      "Invalid JSON test suite '" + resourcePath + "': " + message
+      "Invalid JSON test suite '" + sourceName + "': " + message
     );
   }
 
-  private static JsonSuiteDefinition loadDefinition(String resourcePath) {
-    String document = readResource(resourcePath, "JSON test suite");
+  private static JsonSuiteDefinition loadDefinition(
+    String document,
+    String sourceName
+  ) {
     try {
       var errors = SCHEMA.validate(document, InputFormat.JSON);
       if (!errors.isEmpty()) {
@@ -239,13 +258,13 @@ public abstract class JsonTestSuite extends BaseTestSuite {
           .sorted()
           .collect(Collectors.joining("; "));
         throw new IllegalArgumentException(
-          "Invalid JSON test suite '" + resourcePath + "': " + details
+          "Invalid JSON test suite '" + sourceName + "': " + details
         );
       }
       return MAPPER.readValue(document, JsonSuiteDefinition.class);
     } catch (IOException e) {
       throw new IllegalArgumentException(
-        "Invalid JSON test suite '" + resourcePath + "': " + e.getMessage(),
+        "Invalid JSON test suite '" + sourceName + "': " + e.getMessage(),
         e
       );
     }

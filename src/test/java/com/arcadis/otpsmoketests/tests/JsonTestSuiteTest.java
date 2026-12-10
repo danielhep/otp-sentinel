@@ -2,7 +2,10 @@ package com.arcadis.otpsmoketests.tests;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.arcadis.otpsmoketests.SuiteContext;
+import com.arcadis.otpsmoketests.configuration.ConfigurationLoader;
 import com.arcadis.otpsmoketests.runner.CustomTestRunner;
+import com.arcadis.otpsmoketests.runner.SuiteFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.networknt.schema.InputFormat;
@@ -11,6 +14,8 @@ import com.networknt.schema.SpecificationVersion;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -22,12 +27,17 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.opentripplanner.assertions.ItineraryAssertionError;
 
 class JsonTestSuiteTest {
+
+  @TempDir
+  Path directory;
 
   private HttpServer server;
   private String baseUrl;
@@ -73,13 +83,8 @@ class JsonTestSuiteTest {
   }
 
   @Test
-  void typedAssertionsExecuteWithRequestOverrides() {
-    var run = CustomTestRunner.runTestSuite(
-      RunnerSuite.class,
-      "test",
-      baseUrl,
-      "test"
-    );
+  void typedAssertionsExecuteWithRequestOverrides() throws Exception {
+    var run = CustomTestRunner.runTestSuite(suite("extensions"), "test");
     assertEquals(3, run.getTestsSucceededCount());
     assertEquals(0, run.getTestsFailedCount());
     assertEquals(3, queries.size());
@@ -193,12 +198,7 @@ class JsonTestSuiteTest {
     var document = new ObjectMapper().readTree(response);
     ((ObjectNode) document.path("data").path("plan")).putArray("itineraries");
     response = document.toString();
-    var run = CustomTestRunner.runTestSuite(
-      RunnerSuite.class,
-      "test",
-      baseUrl,
-      "test"
-    );
+    var run = CustomTestRunner.runTestSuite(suite("extensions"), "test");
     assertEquals(3, run.getTestsFoundCount());
     assertEquals(2, run.getTestsFailedCount());
     assertEquals(1, run.getTestsSucceededCount());
@@ -242,7 +242,11 @@ class JsonTestSuiteTest {
     );
     var failure = assertThrows(
       IllegalArgumentException.class,
-      () -> new Suite(baseUrl, resource)
+      () ->
+        JsonTestSuite.fromResource(
+          "test-suites/" + resource + ".json",
+          context()
+        )
     );
     assertTrue(failure.getMessage().contains(resource), failure.getMessage());
     assertTrue(failure.getMessage().contains(message), failure.getMessage());
@@ -295,12 +299,7 @@ class JsonTestSuiteTest {
     response = mapper.writeValueAsString(document);
     var failure = assertThrows(
       ItineraryAssertionError.class,
-      () ->
-        new Suite(baseUrl, "matching-modes")
-          .testCases()
-          .iterator()
-          .next()
-          .execute()
+      () -> suite("matching-modes").testCases().iterator().next().execute()
     );
     var children = failure.result().children();
     assertEquals(
@@ -361,12 +360,28 @@ class JsonTestSuiteTest {
   }
 
   @Test
-  void migratedMinneapolisSuiteLoadsWithoutNetworkRequests() {
-    assertFalse(
-      new MetroTransitMinneapolisTestSuite(baseUrl, "test")
-        .testCases()
-        .isEmpty()
+  void minneapolisFileLoadsWithoutNetworkRequests() throws Exception {
+    Files.writeString(
+      directory.resolve("minneapolis.json"),
+      resourceText("test-suites/metro-transit-minneapolis.json")
     );
+    Path configPath = directory.resolve("config.kdl");
+    Files.writeString(
+      configPath,
+      """
+      deployment name="Example" url="%s" timezone="America/Chicago" {
+        test-suite name="Journeys" json="minneapolis.json" interval="*/10 * * * *"
+      }
+      """.formatted(
+          baseUrl
+        )
+    );
+    var suite = SuiteFactory
+      .create(ConfigurationLoader.loadFromFile(configPath.toString()))
+      .getFirst()
+      .instance();
+    assertInstanceOf(JsonTestSuite.class, suite);
+    assertFalse(suite.testCases().isEmpty());
     assertTrue(queries.isEmpty());
   }
 
@@ -374,49 +389,117 @@ class JsonTestSuiteTest {
   void emptyResultsCanBeRequiredExplicitly() {
     response = "{\"data\":{\"plan\":{\"itineraries\":[]}}}";
     assertDoesNotThrow(() ->
-      new Suite(baseUrl, "empty-results")
-        .testCases()
-        .iterator()
-        .next()
-        .execute()
+      suite("empty-results").testCases().iterator().next().execute()
     );
   }
 
-  public static final class RunnerSuite extends JsonTestSuite {
-
-    public RunnerSuite(String url, String deploymentName) {
-      super(
-        deploymentName,
-        url,
-        "http://127.0.0.1",
-        44.9,
-        -93.2,
-        ZoneId.of("America/Chicago"),
-        "test-suites/extensions.json",
-        Clock.fixed(
-          Instant.parse("2026-10-22T15:00:00Z"),
-          ZoneId.of("America/Chicago")
-        )
-      );
-    }
+  private SuiteContext context() {
+    return new SuiteContext("test", baseUrl, ZoneId.of("America/Chicago"));
   }
 
-  private static final class Suite extends JsonTestSuite {
+  private JsonTestSuite suite(String resource) throws Exception {
+    return new JsonTestSuite(
+      resourceText("test-suites/" + resource + ".json"),
+      context(),
+      Clock.fixed(Instant.parse("2026-10-22T15:00:00Z"), context().timeZone())
+    );
+  }
 
-    Suite(String url, String resource) {
-      super(
-        "test",
-        url,
-        "http://127.0.0.1",
-        44.9,
-        -93.2,
-        ZoneId.of("America/Chicago"),
-        "test-suites/" + resource + ".json",
-        Clock.fixed(
-          Instant.parse("2026-10-22T15:00:00Z"),
-          ZoneId.of("America/Chicago")
+  @ParameterizedTest
+  @ValueSource(strings = { "json", "json-resource" })
+  void configuredDocumentsExecuteWithoutJavaWrappersAndAreLoadedOnce(
+    String source
+  ) throws Exception {
+    Files.writeString(
+      directory.resolve("journeys.json"),
+      resourceText("test-suites/extensions.json")
+    );
+    String path = source.equals("json")
+      ? "journeys.json"
+      : "test-suites/extensions.json";
+    Path configPath = directory.resolve("config.kdl");
+    Files.writeString(
+      configPath,
+      """
+      deployment name="Example" url="%s" timezone="America/Chicago" {
+        test-suite id="example.journeys" name="Journeys" %s="%s" interval="*/10 * * * *"
+      }
+      """.formatted(
+          baseUrl,
+          source,
+          path
         )
-      );
-    }
+    );
+    var configured = SuiteFactory
+      .create(ConfigurationLoader.loadFromFile(configPath.toString()))
+      .getFirst();
+    // File suites retain their validated definition rather than reading it on each execution.
+    Files.delete(directory.resolve("journeys.json"));
+    var first = CustomTestRunner.runTestSuite(
+      configured.instance(),
+      configured.suite().suiteName()
+    );
+    var second = CustomTestRunner.runTestSuite(
+      configured.instance(),
+      configured.suite().suiteName()
+    );
+    assertEquals(3, first.getTestsSucceededCount());
+    assertEquals(3, second.getTestsSucceededCount());
+    assertEquals("example.journeys", configured.suite().id());
+    assertEquals(
+      "America/Chicago",
+      second.testResults().getFirst().requests().getFirst().timeZone()
+    );
+    assertEquals(6, queries.size());
+    assertEquals(
+      List.of(1, 1, 0),
+      second.testResults().stream().map(test -> test.requests().size()).toList()
+    );
+  }
+
+  @Test
+  void reusedDocumentResolvesDatesAgainAndRecoversWithoutLeakingDiagnostics()
+    throws Exception {
+    var instant = new java.util.concurrent.atomic.AtomicReference<>(
+      Instant.parse("2026-10-22T23:00:00Z")
+    );
+    Clock clock = new Clock() {
+      @Override
+      public ZoneId getZone() {
+        return context().timeZone();
+      }
+
+      @Override
+      public Clock withZone(ZoneId zone) {
+        assertEquals(getZone(), zone);
+        return this;
+      }
+
+      @Override
+      public Instant instant() {
+        return instant.get();
+      }
+    };
+    var suite = new JsonTestSuite(
+      resourceText("test-suites/extensions.json"),
+      context(),
+      clock
+    );
+    String healthyResponse = response;
+    response =
+      "{\"data\":{\"plan\":{\"itineraries\":[]},\"routes\":[{\"agency\":{\"name\":\"Metro Transit\"}}]}}";
+    var first = CustomTestRunner.runTestSuite(suite, "test");
+    assertEquals(2, first.getTestsFailedCount());
+    assertArguments(queries.get(1), Map.of("date", "\"2026-10-29\""));
+    instant.set(Instant.parse("2026-10-30T00:30:00Z"));
+    response = healthyResponse;
+    var second = CustomTestRunner.runTestSuite(suite, "test");
+    assertEquals(3, second.getTestsSucceededCount());
+    assertArguments(queries.get(4), Map.of("date", "\"2026-11-05\""));
+    assertEquals(
+      List.of(1, 1, 0),
+      second.testResults().stream().map(test -> test.requests().size()).toList()
+    );
+    assertFalse(first.testResults().getFirst().passed());
   }
 }

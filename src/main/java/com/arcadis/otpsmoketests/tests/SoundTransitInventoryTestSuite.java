@@ -20,15 +20,9 @@ public final class SoundTransitInventoryTestSuite extends BaseTestSuite {
     super(
       deploymentName + ".SoundTransitInventory",
       baseUrl,
-      "https://im5b1wfh6d.execute-api.us-east-1.amazonaws.com/commtrans/autocomplete",
-      47.61097,
-      -122.33701,
       ZoneId.of("America/Los_Angeles")
     );
   }
-
-  @Override
-  protected void initializeCoordinates() {}
 
   @Test
   @DisplayName("Verify all expected transit agencies are present")

@@ -1,6 +1,5 @@
 package com.arcadis.otpsmoketests;
 
-import com.arcadis.otpsmoketests.geocoding.GeocodingService;
 import com.arcadis.otpsmoketests.monitoringapp.TimedOtpApiClient;
 import com.arcadis.otpsmoketests.results.Results;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -23,14 +22,9 @@ import org.opentripplanner.client.parameters.TripPlanParameters;
 import org.opentripplanner.client.parameters.TripPlanParametersBuilder;
 
 /**
- * Base class for OTP smoke tests, providing common setup for coordinates,
- * geocoding, and the OTP API client.
- *
- * <h3>Geocoding Cache</h3>
- * <p>Geocoding requests are cached globally across all test instances to improve performance.
- * This means that the first test suite to run will perform the geocoding HTTP requests,
- * and subsequent test suites will use the cached results. This significantly reduces
- * test execution time when running multiple test suites.
+ * Base class for reusable OTP suites, providing the client and request diagnostics.
+ * Suite fields hold configuration and reusable dependencies; execution results stay local
+ * to each test invocation. Runs of a configured suite must execute serially.
  *
  * <h3>Custom TripPlanParameters</h3>
  * <p>Test suites can customize their default TripPlanParameters by overriding
@@ -52,8 +46,8 @@ import org.opentripplanner.client.parameters.TripPlanParametersBuilder;
  * <pre>{@code
  * var params = TripPlanParameters
  *   .builder()
- *   .withFrom(geocoder.get("FROM_LOCATION"))
- *   .withTo(geocoder.get("TO_LOCATION"))
+ *   .withFrom(from)
+ *   .withTo(to)
  *   .withModes(Set.of(TRANSIT, WALK))
  *   .withTime(weekdayAtNoon())
  *   .withSearchDirection(TripPlanParameters.SearchDirection.DEPART_AT)
@@ -75,34 +69,20 @@ public abstract class BaseTestSuite {
     meterRegistry = registry;
   }
 
-  protected final GeocodingService geocoder;
   protected final TimedOtpApiClient apiClient;
   protected final String suiteName;
   protected final String otpWebUrl;
 
   /**
-   * Constructor for BaseOtpSmokeTest.
+   * Constructs a suite without requiring geocoding configuration.
    *
    * @param suiteName The name of the test suite (used for metrics).
    * @param otpWebUrl The base URL for the OTP instance being tested.
    * @param timeZone The time zone used by the OTP deployment.
    */
-  protected BaseTestSuite(
-    String suiteName,
-    String otpWebUrl,
-    String peliasBaseUrl,
-    double lat,
-    double lon,
-    ZoneId timeZone
-  ) {
+  protected BaseTestSuite(String suiteName, String otpWebUrl, ZoneId timeZone) {
     this.suiteName = suiteName;
     this.otpWebUrl = otpWebUrl;
-    this.geocoder =
-      GeocodingService
-        .builder()
-        .peliasBaseUrl(peliasBaseUrl)
-        .focusPoint(lat, lon)
-        .build();
     this.apiClient =
       new TimedOtpApiClient(
         Objects.requireNonNull(timeZone, "timeZone must not be null"),
@@ -110,15 +90,7 @@ public abstract class BaseTestSuite {
         meterRegistry,
         suiteName
       );
-    // Initialize coordinates - geocoding requests are cached globally for performance
-    initializeCoordinates();
   }
-
-  /**
-   * Abstract method for subclasses to implement their specific coordinate
-   * initialization using the geocoder.
-   */
-  protected abstract void initializeCoordinates();
 
   /**
    * Returns data-driven test cases supplied by this suite.
@@ -203,23 +175,6 @@ public abstract class BaseTestSuite {
       .withTime(weekdayAtNoon())
       .withSearchDirection(TripPlanParameters.SearchDirection.DEPART_AT)
       .withModes(Set.of(RequestMode.TRANSIT, RequestMode.WALK));
-  }
-
-  /**
-   * Clears the global geocoding cache. This can be useful for testing scenarios
-   * where you want to force fresh geocoding requests.
-   */
-  protected static void clearGeocodingCache() {
-    GeocodingService.clearGlobalCache();
-  }
-
-  /**
-   * Gets the current size of the global geocoding cache.
-   *
-   * @return The number of cached geocoded addresses
-   */
-  protected static int getGeocodingCacheSize() {
-    return GeocodingService.getGlobalCacheSize();
   }
 
   public static void assertPlan(TripPlan plan, PlanExpectation expectation) {

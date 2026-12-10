@@ -12,3 +12,12 @@ deployment name="Example OTP" url="https://otp.example.com" {
   // Include only when fare data is available.
   test-suite name="Fares" class="PugetSoundFares" interval="*/10 * * * *"
 }
+
+// JSON suites can use packaged resources or files relative to this configuration.
+// A timezone is required for JSON suites, including their relative service dates.
+deployment name="Example Minneapolis" url="https://minneapolis-otp.example.com" timezone="America/Chicago" {
+  test-suite id="minneapolis.journeys" name="Journeys" json-resource="test-suites/metro-transit-minneapolis.json" interval="*/10 * * * *"
+
+  // To use a suite exported by the editor, mount it alongside config.kdl:
+  // test-suite id="minneapolis.custom" name="Custom journeys" json="suites/custom.json" interval="*/10 * * * *"
+}

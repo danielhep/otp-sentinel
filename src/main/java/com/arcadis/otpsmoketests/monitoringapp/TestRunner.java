@@ -1,8 +1,8 @@
 package com.arcadis.otpsmoketests.monitoringapp;
 
 import com.arcadis.otpsmoketests.BaseTestSuite;
-import com.arcadis.otpsmoketests.configuration.Configuration;
 import com.arcadis.otpsmoketests.results.*;
+import com.arcadis.otpsmoketests.runner.ConfiguredSuite;
 import com.arcadis.otpsmoketests.runner.CustomTestRunner;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -28,8 +28,7 @@ class TestRunner {
 
   private record SuiteExecution(
     Results.Suite suite,
-    Class<BaseTestSuite> clazz,
-    String baseUrl,
+    BaseTestSuite instance,
     AtomicLong testsRun,
     AtomicLong testsFailed,
     AtomicLong durationMs,
@@ -38,15 +37,13 @@ class TestRunner {
 
   TestRunner(
     MeterRegistry registry,
-    Configuration config,
+    Collection<ConfiguredSuite> configuredSuites,
+    ResultSettings settings,
     Path resultsDirectory,
     Clock clock
   ) throws IOException {
     this.clock = clock;
-    for (var deployment : config.deploymentsUnderTest()) {
-      for (var suite : deployment.suites()) addSuite(deployment, suite);
-    }
-    var settings = config.results();
+    configuredSuites.forEach(this::addSuite);
     results =
       new ResultStore(
         resultsDirectory,
@@ -62,43 +59,19 @@ class TestRunner {
     return results;
   }
 
-  private void addSuite(
-    Configuration.DeploymentUnderTest deployment,
-    Configuration.TestSuite config
-  ) {
-    String suffix =
-      (deployment.name() + "_" + config.name()).replaceAll(
-          "[^a-zA-Z0-9_:]",
-          "_"
-        );
-    String id = config.id() == null
-      ? UUID
-        .nameUUIDFromBytes(
-          (
-            deployment.name().length() + ":" + deployment.name() + config.name()
-          ).getBytes(java.nio.charset.StandardCharsets.UTF_8)
-        )
-        .toString()
-      : config.id();
-    var suite = new Results.Suite(
-      id,
-      deployment.name(),
-      config.name(),
-      suffix,
-      config.interval()
-    );
+  private void addSuite(ConfiguredSuite configured) {
+    var suite = configured.suite();
     var execution = new SuiteExecution(
       suite,
-      config.clazz(),
-      deployment.url(),
+      configured.instance(),
       new AtomicLong(),
       new AtomicLong(),
       new AtomicLong(),
       new AtomicLong()
     );
     if (
-      suites.putIfAbsent(id, execution) != null
-    ) throw new IllegalArgumentException("Duplicate suite ID: " + id);
+      suites.putIfAbsent(suite.id(), execution) != null
+    ) throw new IllegalArgumentException("Duplicate suite ID: " + suite.id());
   }
 
   private void registerMetrics(
@@ -187,10 +160,8 @@ class TestRunner {
     MDC.put("suiteId", suite.id());
     try {
       var outcome = CustomTestRunner.runTestSuite(
-        execution.clazz(),
-        suite.suiteName(),
-        execution.baseUrl(),
-        suite.deploymentName()
+        execution.instance(),
+        suite.suiteName()
       );
       var report = RunReports.completed(
         suite,
@@ -296,7 +267,7 @@ class TestRunner {
       "suite",
       report.suiteName(),
       "testClass",
-      suites.get(report.suiteId()).clazz().getSimpleName(),
+      suites.get(report.suiteId()).instance().getClass().getSimpleName(),
       "testName",
       test.testId(),
       "errorMessage",

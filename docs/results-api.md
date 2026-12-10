@@ -70,8 +70,11 @@ diagnostics remain in the full run. Stack traces are limited to 32,768 character
 The latest status is `passed`, `failed`, `error` (suite setup or empty discovery),
 or `never_run`. Before the first completed run, the run ID, timestamps, duration
 and counts are null, and failures is empty. Empty discovery reports zero checks
-and a suite-level failure row whose test ID is null. Constructor/discovery errors
-retain the runner's synthetic `suite-setup` test outcome.
+and a suite-level failure row whose test ID is null. Discovery errors retain the
+runner's synthetic `suite-setup` test outcome. Suites are constructed once at
+startup; constructor and JSON validation errors fail startup before any runs
+are published. Run durations measure discovery and execution, excluding startup
+construction.
 
 While a run executes, readers continue seeing the previous completed snapshot.
 The store writes the new snapshot atomically before exposing it. The next passing
