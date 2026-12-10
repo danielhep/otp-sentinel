@@ -137,21 +137,21 @@ public final class JsonTestSuite extends BaseTestSuite {
   }
 
   private ExecutableTestCase compileAgencyList(JsonAgencyListTest test) {
-      new ExecutableTestCase(
-              test.id(),
-              test.name(),
-              () -> {
-                var actual = apiClient
-                        .routes()
-                        .stream()
-                        .map(route -> route.getAgency().getName())
-                        .collect(Collectors.toSet());
-                var expected = Set.copyOf(test.agencies());
-                if (!actual.equals(expected)) throw new AssertionError(
-                        "Expected agencies " + expected + "; actual " + actual
-                );
-              }
-      );
+    return new ExecutableTestCase(
+      test.id(),
+      test.name(),
+      () -> {
+        var actual = apiClient
+          .routes()
+          .stream()
+          .map(route -> route.getAgency().getName())
+          .collect(Collectors.toSet());
+        var expected = Set.copyOf(test.agencies());
+        if (!actual.equals(expected)) throw new AssertionError(
+          "Expected agencies " + expected + "; actual " + actual
+        );
+      }
+    );
   }
 
   private ExecutableTestCase compileTrip(JsonTripPlanTest test) {
