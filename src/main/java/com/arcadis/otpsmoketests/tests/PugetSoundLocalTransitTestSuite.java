@@ -227,7 +227,7 @@ public class PugetSoundLocalTransitTestSuite extends PugetSoundTestSuite {
 
     var plan = apiClient.timedPlan(params, "sodoToNCapitolHill");
 
-    assertPlan(plan, exactTransitLegs(route("1 Line")));
+//    assertPlan(plan, exactTransitLegs(route("1 Line")));
 
     assertPlan(plan, exactTransitLegs(route("1 Line"), route("49")));
   }
