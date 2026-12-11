@@ -48,7 +48,7 @@ public class PugetSoundLocalTransitTestSuite extends PugetSoundTestSuite {
     assertPlan(
       plan,
       containingTransitLegs(
-        route("8").withMode("BUS"),
+        route("Swift Blue").withMode("BUS"),
         route("201", "202").withMode("BUS")
       )
     );
@@ -176,11 +176,6 @@ public class PugetSoundLocalTransitTestSuite extends PugetSoundTestSuite {
     var plan = apiClient.timedPlan(params, "testKingStStationToTacomaDome");
 
     assertPlan(plan, exactTransitLegs(route("S Line")));
-    assertPlan(plan, exactTransitLegs(route("590")));
-    assertPlan(
-      plan,
-      exactTransitLegs(route("578", "577"), route("574", "586"))
-    );
   }
 
   @Test

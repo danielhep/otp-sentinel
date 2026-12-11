@@ -73,7 +73,7 @@ public class PugetSoundFaresTestSuite extends PugetSoundTestSuite {
     assertPlan(
       plan,
       containingTransitLegs(
-        route("8")
+        route("Swift Blue")
           .withMode("BUS")
           .withFarePrice(2.00f, "orca:regular", "orca:cash")
           .withFarePrice(2.00f, "orca:regular", "orca:electronic")
